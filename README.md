@@ -1,1 +1,2 @@
-# f1_bot_test
+pyTelegramBotAPI
+pytz
