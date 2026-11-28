@@ -9,7 +9,7 @@ from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
 # ==========================================
 # НАСТРОЙКИ
 # ==========================================
-BOT_TOKEN = "9023464869:AAG7tjtHT0msE1bvkb_U00ucfOvfGJgSuak"
+BOT_TOKEN = "9239411682:AAExitUjmybOwS70y0Cp_yX6fkJOow4_cz0"
 ADMIN_ID = 7102362294 
 
 MSK = pytz.timezone('Europe/Moscow')
