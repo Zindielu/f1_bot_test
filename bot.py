@@ -244,6 +244,8 @@ def get_weekend_keyboard():
     markup = InlineKeyboardMarkup()
     for i, name in enumerate(WEEKENDS.keys(), 1):
         markup.add(InlineKeyboardButton(name, callback_data=f"weekend_{i}"))
+    # Добавляем кнопку для архива результатов
+    markup.add(InlineKeyboardButton("🏆 Результаты", callback_data="archive_menu"))
     markup.add(InlineKeyboardButton("⬅️ Назад", callback_data="back"))
     return markup
 
@@ -371,6 +373,29 @@ def handle_callback(call):
             for race_time, race_name in WEEKENDS[weekend_name]:
                 text += f"• {race_time.strftime('%d.%m в %H:%M')} — {race_name}\n"
             bot.send_message(chat_id, text, parse_mode='Markdown', reply_markup=get_main_keyboard(chat_id))
+
+        # --- АРХИВ РЕЗУЛЬТАТОВ ---
+elif call.data == "archive_menu":
+    markup = InlineKeyboardMarkup()
+    # Показываем список сессий, по которым есть результаты
+    weekend_name = list(HISTORY.keys())[0] # Берем первый уикенд (Катар)
+    for session_name in HISTORY[weekend_name].keys():
+        markup.add(InlineKeyboardButton(session_name, callback_data=f"res_{session_name}"))
+    markup.add(InlineKeyboardButton("⬅️ Назад", callback_data="back"))
+    bot.edit_message_text("🏆 Выбери сессию для просмотра результатов:", chat_id, call.message.message_id, reply_markup=markup)
+
+elif call.data.startswith("res_"):
+    session_name = call.data.split("res_")[1]
+    weekend_name = list(HISTORY.keys())[0]
+    results = HISTORY[weekend_name].get(session_name, {})
+    
+    if not results:
+        bot.send_message(chat_id, "Пока нет результатов для этой сессии.")
+    else:
+        text = f"🏆 *Результаты: {session_name}* (МСК)\n\n"
+        for pilot, place in sorted(results.items(), key=lambda x: x[1]):
+            text += f"{place}. {pilot}\n"
+        bot.send_message(chat_id, text, parse_mode='Markdown', reply_markup=get_main_keyboard(chat_id))
 
         elif call.data == "choose_pilot":
             bot.send_message(chat_id, "👤 Выбери своего любимого пилота:", reply_markup=get_pilots_keyboard())
