@@ -1,527 +1,1059 @@
-import telebot
-import time
-import threading
+import os
 import sqlite3
-import pytz
+import threading
+import time
 from datetime import datetime, timedelta
-from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
 
-# ==========================================
+import pytz
+import telebot
+from telebot import types
+
+
+# ============================================================
 # НАСТРОЙКИ
-# ==========================================
-BOT_TOKEN = "9239411682:AAExitUjmybOwS70y0Cp_yX6fkJOow4_cz0"
-ADMIN_ID = 7102362294 
+# ============================================================
 
-MSK = pytz.timezone('Europe/Moscow')
-def get_now(): return datetime.now(MSK)
+# Вставь сюда НОВЫЙ токен бота от BotFather.
+BOT_TOKEN = os.getenv("BOT_TOKEN", "PASTE_NEW_BOT_TOKEN_HERE")
 
-# ==========================================
-# СПИСКИ (ПИЛОТЫ И КОМАНДЫ)
-# ==========================================
+# ID администратора.
+ADMIN_ID = 7102362294
+
+TIMEZONE = pytz.timezone("Europe/Moscow")
+DB_FILE = "bot.db"
+
+
+# ============================================================
+# ДАННЫЕ F1
+# ============================================================
+
 PILOTS = [
-    "Макс Ферстаппен", "Исаак Хаджаp", "Ландо Норрис", "Оскар Пиастри",
-    "Шарль Леклер", "Льюис Хэмилтон", "Джордж Расселл", "Кими Антонелли",
-    "Фернандо Алонсо", "Лэнс Стролл", "Пьер Гасли", "Франко Колапинто",
-    "Александр Албон", "Карлос Сайнс", "Лайам Лоусон", "Арвид Линдблад",
-    "Эстебан Окон", "Оливер Берман", "Нико Хюлькенберг", "Габриэль Бортолето",
-    "Серхио Перес", "Валттери Боттас"
+    "Макс Ферстаппен",
+    "Исаак Хаджар",
+    "Ландо Норрис",
+    "Оскар Пиастри",
+    "Шарль Леклер",
+    "Льюис Хэмилтон",
+    "Джордж Расселл",
+    "Кими Антонелли",
+    "Фернандо Алонсо",
+    "Лэнс Стролл",
+    "Пьер Гасли",
+    "Франко Колапинто",
+    "Александр Албон",
+    "Карлос Сайнс",
+    "Лиам Лоусон",
+    "Арвид Линдблад",
+    "Эстебан Окон",
+    "Оливер Берман",
+    "Нико Хюлькенберг",
+    "Габриэль Бортолето",
+    "Серхио Перес",
+    "Валттери Боттас",
 ]
 
 TEAMS = [
-    "Red Bull Racing", "McLaren", "Ferrari", "Mercedes", 
-    "Aston Martin", "Alpine", "Williams", "Racing Bulls", 
-    "Haas", "Audi", "Cadillac"
+    "Red Bull Racing",
+    "McLaren",
+    "Ferrari",
+    "Mercedes",
+    "Aston Martin",
+    "Alpine",
+    "Williams",
+    "Racing Bulls",
+    "Haas",
+    "Audi",
+    "Cadillac",
 ]
 
-# ==========================================
-# РЕЗУЛЬТАТЫ (ПРАКТИКА 2)
-# ==========================================
-# Формат: { "Пилот": позиция, "Команда": очки }
-FP2_RESULTS = {
-    "Кими Антонелли": 1,
-    "Джордж Расселл": 2,
-    "Ландо Норрис": 3,
-    "Оскар Пиастри": 4,
-    "Макс Ферстаппен": 5,
-    "Исаак Хаджаp": 6,
-    "Шарль Леклер": 7,
-    "Льюис Хэмилтон": 8,
-    "Лайам Лоусон": 9,
-    "Арвид Линдблад": 10,
-    "Габриэль Бортолето": 11,
-    "Пьер Гасли": 12,
-    "Нико Хюлькенберг": 13,
-    "Александр Албон": 14,
-    "Франко Колапинто": 15,
-    "Карлос Сайнс": 16,
-    "Рафаэль Камара": 17,
-    "Оливер Берман": 18,
-    "Фернандо Алонсо": 19,
-    "Лэнс Стролл": 20,
-    "Валттери Боттас": 21,
-    "Серхио Перес": 22
+WEEKENDS = {
+    "qatar": {
+        "name": "🇶🇦 Гран-при Катара",
+        "short_name": "Катар",
+        "events": [
+            ("Практика 1", datetime(2026, 11, 27, 16, 30)),
+            ("Практика 2", datetime(2026, 11, 27, 20, 0)),
+            ("Практика 3", datetime(2026, 11, 28, 17, 30)),
+            ("Квалификация", datetime(2026, 11, 28, 21, 0)),
+            ("🏁 Гонка", datetime(2026, 11, 29, 19, 0)),
+        ],
+    },
+    "abu_dhabi": {
+        "name": "🇦🇪 Гран-при Абу-Даби",
+        "short_name": "Абу-Даби",
+        "events": [
+            ("Практика 1", datetime(2026, 12, 4, 12, 30)),
+            ("Практика 2", datetime(2026, 12, 4, 16, 0)),
+            ("Практика 3", datetime(2026, 12, 5, 13, 30)),
+            ("Квалификация", datetime(2026, 12, 5, 17, 0)),
+            ("🏁 Гонка", datetime(2026, 12, 6, 16, 0)),
+        ],
+    },
 }
 
-TEAM_RESULTS = {
-    "Mercedes": "Лучшее время (1-2 места)",
-    "McLaren": "3-4 места",
-    "Red Bull Racing": "5-6 места",
-    "Ferrari": "7-8 места",
-    "Racing Bulls": "9-10 места",
-    "Audi": "11, 13 места",
-    "Alpine": "12, 15 места",
-    "Williams": "14, 16 места",
-    "Haas": "17, 18 места",
-    "Aston Martin": "19, 20 места",
-    "Cadillac": "21, 22 места"
-}
 
-# ==========================================
+# ============================================================
+# ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ
+# ============================================================
+
+def get_now():
+    """Текущее время по Москве."""
+    return datetime.now(TIMEZONE)
+
+
+def format_datetime(dt):
+    return dt.strftime("%d.%m.%Y в %H:%M МСК")
+
+
+def make_aware(dt):
+    return TIMEZONE.localize(dt)
+
+
+def get_all_events():
+    """Все события календаря в хронологическом порядке."""
+    events = []
+
+    for weekend_id, weekend in WEEKENDS.items():
+        for event_name, dt in weekend["events"]:
+            events.append({
+                "weekend_id": weekend_id,
+                "weekend_name": weekend["name"],
+                "event_name": event_name,
+                "datetime": make_aware(dt),
+            })
+
+    events.sort(key=lambda x: x["datetime"])
+    return events
+
+
+def get_next_event():
+    now = get_now()
+
+    for event in get_all_events():
+        if event["datetime"] >= now:
+            return event
+
+    return None
+
+
+def get_next_race():
+    now = get_now()
+
+    for weekend_id, weekend in WEEKENDS.items():
+        for event_name, dt in weekend["events"]:
+            if "Гонка" in event_name:
+                race_dt = make_aware(dt)
+
+                if race_dt >= now:
+                    return {
+                        "weekend_id": weekend_id,
+                        "weekend_name": weekend["name"],
+                        "event_name": event_name,
+                        "datetime": race_dt,
+                    }
+
+    return None
+
+
+def format_timedelta(delta):
+    total_seconds = max(0, int(delta.total_seconds()))
+
+    days, remainder = divmod(total_seconds, 86400)
+    hours, remainder = divmod(remainder, 3600)
+    minutes, _ = divmod(remainder, 60)
+
+    parts = []
+
+    if days:
+        parts.append(f"{days} д.")
+    if hours:
+        parts.append(f"{hours} ч.")
+    if minutes or not parts:
+        parts.append(f"{minutes} мин.")
+
+    return " ".join(parts)
+
+
+# ============================================================
 # БАЗА ДАННЫХ
-# ==========================================
+# ============================================================
+
+db_lock = threading.Lock()
+
+
+def get_db():
+    connection = sqlite3.connect(DB_FILE, check_same_thread=False)
+    connection.row_factory = sqlite3.Row
+    return connection
+
+
 def init_db():
-    try:
-        conn = sqlite3.connect('bot.db')
-        cursor = conn.cursor()
-        cursor.execute('''CREATE TABLE IF NOT EXISTS users 
-                          (chat_id INTEGER PRIMARY KEY, is_subscribed INTEGER,
-                           favorite_pilot TEXT, favorite_team TEXT)''')
-        try: cursor.execute("ALTER TABLE users ADD COLUMN favorite_pilot TEXT")
-        except: pass
-        try: cursor.execute("ALTER TABLE users ADD COLUMN favorite_team TEXT")
-        except: pass
-        conn.commit()
-        conn.close()
-    except Exception as e: print(f"DB Init Error: {e}")
+    with db_lock:
+        connection = get_db()
+        cursor = connection.cursor()
+
+        cursor.execute(
+            """
+            CREATE TABLE IF NOT EXISTS users (
+                chat_id INTEGER PRIMARY KEY,
+                is_subscribed INTEGER DEFAULT 0,
+                favorite_pilot TEXT,
+                favorite_team TEXT
+            )
+            """
+        )
+
+        connection.commit()
+        connection.close()
+
 
 def add_user(chat_id):
-    try:
-        conn = sqlite3.connect('bot.db')
-        cursor = conn.cursor()
-        cursor.execute("INSERT OR IGNORE INTO users (chat_id, is_subscribed) VALUES (?, 0)", (chat_id,))
-        conn.commit()
-        conn.close()
-    except Exception as e: print(f"DB Add Error: {e}")
+    with db_lock:
+        connection = get_db()
+        connection.execute(
+            """
+            INSERT OR IGNORE INTO users
+            (chat_id, is_subscribed, favorite_pilot, favorite_team)
+            VALUES (?, 0, NULL, NULL)
+            """,
+            (chat_id,),
+        )
+        connection.commit()
+        connection.close()
 
-def set_pilot(chat_id, pilot):
-    try:
-        conn = sqlite3.connect('bot.db')
-        cursor = conn.cursor()
-        cursor.execute("UPDATE users SET favorite_pilot = ? WHERE chat_id = ?", (pilot, chat_id))
-        conn.commit()
-        conn.close()
-    except Exception as e: print(f"Set Pilot Error: {e}")
-
-def set_team(chat_id, team):
-    try:
-        conn = sqlite3.connect('bot.db')
-        cursor = conn.cursor()
-        cursor.execute("UPDATE users SET favorite_team = ? WHERE chat_id = ?", (team, chat_id))
-        conn.commit()
-        conn.close()
-    except Exception as e: print(f"Set Team Error: {e}")
 
 def get_user_data(chat_id):
-    try:
-        conn = sqlite3.connect('bot.db')
-        cursor = conn.cursor()
-        cursor.execute("SELECT favorite_pilot, favorite_team FROM users WHERE chat_id = ?", (chat_id,))
-        res = cursor.fetchone()
-        conn.close()
-        return res if res else (None, None)
-    except: return (None, None)
+    add_user(chat_id)
 
-def get_all_users():
-    try:
-        conn = sqlite3.connect('bot.db')
-        cursor = conn.cursor()
-        cursor.execute("SELECT chat_id FROM users")
-        users = [row[0] for row in cursor.fetchall()]
-        conn.close()
-        return users
-    except: return []
+    with db_lock:
+        connection = get_db()
+        row = connection.execute(
+            """
+            SELECT chat_id, is_subscribed, favorite_pilot, favorite_team
+            FROM users
+            WHERE chat_id = ?
+            """,
+            (chat_id,),
+        ).fetchone()
+        connection.close()
+
+    return row
+
+
+def set_subscription(chat_id, value):
+    add_user(chat_id)
+
+    with db_lock:
+        connection = get_db()
+        connection.execute(
+            "UPDATE users SET is_subscribed = ? WHERE chat_id = ?",
+            (1 if value else 0, chat_id),
+        )
+        connection.commit()
+        connection.close()
+
+
+def set_pilot(chat_id, pilot):
+    add_user(chat_id)
+
+    with db_lock:
+        connection = get_db()
+        connection.execute(
+            "UPDATE users SET favorite_pilot = ? WHERE chat_id = ?",
+            (pilot, chat_id),
+        )
+        connection.commit()
+        connection.close()
+
+
+def set_team(chat_id, team):
+    add_user(chat_id)
+
+    with db_lock:
+        connection = get_db()
+        connection.execute(
+            "UPDATE users SET favorite_team = ? WHERE chat_id = ?",
+            (team, chat_id),
+        )
+        connection.commit()
+        connection.close()
+
 
 def get_subscribers():
-    try:
-        conn = sqlite3.connect('bot.db')
-        cursor = conn.cursor()
-        cursor.execute("SELECT chat_id FROM users WHERE is_subscribed = 1")
-        subs = [row[0] for row in cursor.fetchall()]
-        conn.close()
-        return subs
-    except: return []
+    with db_lock:
+        connection = get_db()
+        rows = connection.execute(
+            "SELECT chat_id FROM users WHERE is_subscribed = 1"
+        ).fetchall()
+        connection.close()
 
-# ==========================================
-# РАСПИСАНИЕ
-# ==========================================
-WEEKENDS = {
-    "🇶🇦 Гран-при Катара (27-29 ноя)": [
-        (MSK.localize(datetime(2026, 11, 27, 16, 30)), "Практика 1"),
-        (MSK.localize(datetime(2026, 11, 27, 20, 0)), "Практика 2"),
-        (MSK.localize(datetime(2026, 11, 28, 17, 30)), "Практика 3"),
-        (MSK.localize(datetime(2026, 11, 28, 21, 0)), "Квалификация"),
-        (MSK.localize(datetime(2026, 11, 29, 19, 0)), "🏁 ГОНКА")
-    ],
-    "🇦🇪 Гран-при Абу-Даби (4-6 дек)": [
-        (MSK.localize(datetime(2026, 12, 4, 12, 30)), "Практика 1"),
-        (MSK.localize(datetime(2026, 12, 4, 16, 0)), "Практика 2"),
-        (MSK.localize(datetime(2026, 12, 5, 13, 30)), "Практика 3"),
-        (MSK.localize(datetime(2026, 12, 5, 17, 0)), "Квалификация"),
-        (MSK.localize(datetime(2026, 12, 6, 16, 0)), "🏁 ГОНКА")
-    ]
-}
-# ==========================================
-# БИБЛИОТЕКА РЕЗУЛЬТАТОВ (АРХИВ)
-# ==========================================
-HISTORY = {
-    "🇶🇦 Гран-при Катара (27-29 ноя)": {
-        "Практика 1": {
-            "Кими Антонелли": 1, "Джордж Расселл": 2, "Исаак Хаджаp": 3,
-            "Ландо Норрис": 4, "Оскар Пиастри": 5, "Макс Ферстаппен": 6,
-            "Шарль Леклер": 7, "Льюис Хэмилтон": 8, "Арвид Линдблад": 9,
-            "Пьер Гасли": 10, "Габриэль Бортолето": 11, "Франко Колапинто": 12,
-            "Нико Хюлькенберг": 13, "Лайам Лоусон": 14, "Рафаэль Камара": 15,
-            "Александр Албон": 16, "Оливер Берман": 17, "Карлос Сайнс": 18,
-            "Д. Кроуфорд": 19, "Лэнс Стролл": 20, "Серхио Перес": 21, "Валттери Боттас": 22
-        },
-        "Практика 2": {
-            "Кими Антонелли": 1, "Джордж Расселл": 2, "Ландо Норрис": 3,
-            "Оскар Пиастри": 4, "Макс Ферстаппен": 5, "Исаак Хаджаp": 6,
-            "Шарль Леклер": 7, "Льюис Хэмилтон": 8, "Лайам Лоусон": 9,
-            "Арвид Линдблад": 10, "Габриэль Бортолето": 11, "Пьер Гасли": 12,
-            "Нико Хюлькенберг": 13, "Александр Албон": 14, "Франко Колапинто": 15,
-            "Карлос Сайнс": 16, "Рафаэль Камара": 17, "Оливер Берман": 18,
-            "Фернандо Алонсо": 19, "Лэнс Стролл": 20, "Валттери Боттас": 21, "Серхио Перес": 22
-        },
-        "Практика 3": {
-            "Кими Антонелли": 1, "Джордж Расселл": 2, "Макс Ферстаппен": 3,
-            "Исаак Хаджаp": 4, "Шарль Леклер": 5, "Ландо Норрис": 6,
-            "Оскар Пиастри": 7, "Арвид Линдблад": 8, "Льюис Хэмилтон": 9,
-            "Лайам Лоусон": 10, "Нико Хюлькенберг": 11, "Габриэль Бортолето": 12,
-            "Оливер Берман": 13, "Пьер Гасли": 14, "Рафаэль Камара": 15,
-            "Франко Колапинто": 16, "Фернандо Алонсо": 17, "Карлос Сайнс": 18,
-            "Александр Албон": 19, "Лэнс Стролл": 20, "Валттери Боттас": 21, "Серхио Перес": 22
-        }
-    }
-}
-# ==========================================
+    return [row["chat_id"] for row in rows]
+
+
+def get_all_users():
+    with db_lock:
+        connection = get_db()
+        rows = connection.execute("SELECT chat_id FROM users").fetchall()
+        connection.close()
+
+    return [row["chat_id"] for row in rows]
+
+
+# ============================================================
 # КЛАВИАТУРЫ
-# ==========================================
-def get_start_keyboard():
-    markup = InlineKeyboardMarkup()
-    markup.add(InlineKeyboardButton("🚀 Поехали!", callback_data="go"))
-    return markup
+# ============================================================
 
-def get_main_keyboard(chat_id):
-    try:
-        markup = InlineKeyboardMarkup()
-        markup.add(InlineKeyboardButton("🏁 Ближайшая гонка", callback_data="next"))
-        markup.add(InlineKeyboardButton("📅 Все гонки", callback_data="racedate"))
-        
-        conn = sqlite3.connect('bot.db')
-        cursor = conn.cursor()
-        cursor.execute("SELECT is_subscribed FROM users WHERE chat_id = ?", (chat_id,))
-        res = cursor.fetchone()
-        conn.close()
-        is_sub = res[0] if res else 0
-        
-        if is_sub == 1:
-            pilot, team = get_user_data(chat_id)
-            p_text = f"👤 {pilot}" if pilot else "👤 Мой пилот"
-            t_text = f"🏎️ {team}" if team else "🏎️ Моя команда"
-            markup.add(InlineKeyboardButton(p_text, callback_data="choose_pilot"))
-            markup.add(InlineKeyboardButton(t_text, callback_data="choose_team"))
-            
-            markup.add(InlineKeyboardButton("📩 Сообщить о проблеме", callback_data="feedback"))
-            markup.add(InlineKeyboardButton("🔕 Отписаться", callback_data="unsubscribe"))
-        else:
-            markup.add(InlineKeyboardButton("🔔 Подписаться", callback_data="subscribe"))
-            
-        return markup
-    except: return InlineKeyboardMarkup()
+def get_start_keyboard():
+    keyboard = types.ReplyKeyboardMarkup(resize_keyboard=True)
+    keyboard.add(types.KeyboardButton("🚀 Поехали!"))
+    return keyboard
+
+
+def get_main_keyboard(chat_id=None):
+    keyboard = types.ReplyKeyboardMarkup(resize_keyboard=True)
+
+    keyboard.row("🏁 Ближайшая гонка", "📅 Все гонки")
+    keyboard.row("🔔 Подписка", "⭐ Избранное")
+    keyboard.row("💬 Обратная связь")
+
+    return keyboard
+
 
 def get_weekend_keyboard():
-    markup = InlineKeyboardMarkup()
-    for i, name in enumerate(WEEKENDS.keys(), 1):
-        markup.add(InlineKeyboardButton(name, callback_data=f"weekend_{i}"))
-    # Добавляем кнопку для архива результатов
-    markup.add(InlineKeyboardButton("🏆 Результаты", callback_data="archive_menu"))
-    markup.add(InlineKeyboardButton("⬅️ Назад", callback_data="back"))
-    return markup
+    keyboard = types.InlineKeyboardMarkup()
 
-def get_pilots_keyboard():
-    markup = InlineKeyboardMarkup()
-    for i in range(0, len(PILOTS), 2):
-        row = []
-        row.append(InlineKeyboardButton(PILOTS[i], callback_data=f"pilot_{i}"))
-        if i + 1 < len(PILOTS):
-            row.append(InlineKeyboardButton(PILOTS[i+1], callback_data=f"pilot_{i+1}"))
-        markup.add(*row)
-    markup.add(InlineKeyboardButton("⬅️ Назад", callback_data="back"))
-    return markup
+    for weekend_id, weekend in WEEKENDS.items():
+        keyboard.add(
+            types.InlineKeyboardButton(
+                weekend["name"],
+                callback_data=f"weekend_{weekend_id}",
+            )
+        )
 
-def get_teams_keyboard():
-    markup = InlineKeyboardMarkup()
-    for i, team in enumerate(TEAMS):
-        markup.add(InlineKeyboardButton(team, callback_data=f"team_{i}"))
-    markup.add(InlineKeyboardButton("⬅️ Назад", callback_data="back"))
-    return markup
+    keyboard.add(
+        types.InlineKeyboardButton(
+            "⬅️ Назад",
+            callback_data="back_main",
+        )
+    )
 
-def get_feedback_admin_keyboard(user_id):
-    markup = InlineKeyboardMarkup()
-    markup.add(InlineKeyboardButton("🚫 Забанить", callback_data=f"ban_{user_id}"))
-    markup.add(InlineKeyboardButton("💬 Ответить", callback_data=f"reply_{user_id}"))
-    return markup
+    return keyboard
 
-# ==========================================
-# ИНИЦИАЛИЗАЦИЯ
-# ==========================================
-try:
-    bot = telebot.TeleBot(BOT_TOKEN)
-    init_db()
-    print("Бот запущен и ждет сообщений...")
-except Exception as e: print(f"Ошибка при запуске: {e}")
 
+def get_subscription_keyboard(chat_id):
+    user = get_user_data(chat_id)
+
+    keyboard = types.InlineKeyboardMarkup()
+
+    if user["is_subscribed"]:
+        keyboard.add(
+            types.InlineKeyboardButton(
+                "🔕 Отписаться",
+                callback_data="unsubscribe",
+            )
+        )
+    else:
+        keyboard.add(
+            types.InlineKeyboardButton(
+                "🔔 Подписаться",
+                callback_data="subscribe",
+            )
+        )
+
+    keyboard.add(
+        types.InlineKeyboardButton(
+            "⬅️ Назад",
+            callback_data="back_main",
+        )
+    )
+
+    return keyboard
+
+
+def get_favorites_keyboard():
+    keyboard = types.InlineKeyboardMarkup()
+
+    keyboard.add(
+        types.InlineKeyboardButton(
+            "🏎 Выбрать пилота",
+            callback_data="favorite_pilot",
+        )
+    )
+
+    keyboard.add(
+        types.InlineKeyboardButton(
+            "🏁 Выбрать команду",
+            callback_data="favorite_team",
+        )
+    )
+
+    keyboard.add(
+        types.InlineKeyboardButton(
+            "⬅️ Назад",
+            callback_data="back_main",
+        )
+    )
+
+    return keyboard
+
+
+def get_pilot_keyboard():
+    keyboard = types.InlineKeyboardMarkup(row_width=2)
+
+    for index, pilot in enumerate(PILOTS):
+        keyboard.add(
+            types.InlineKeyboardButton(
+                pilot,
+                callback_data=f"pilot_{index}",
+            )
+        )
+
+    keyboard.add(
+        types.InlineKeyboardButton(
+            "⬅️ Назад",
+            callback_data="favorites",
+        )
+    )
+
+    return keyboard
+
+
+def get_team_keyboard():
+    keyboard = types.InlineKeyboardMarkup(row_width=2)
+
+    for index, team in enumerate(TEAMS):
+        keyboard.add(
+            types.InlineKeyboardButton(
+                team,
+                callback_data=f"team_{index}",
+            )
+        )
+
+    keyboard.add(
+        types.InlineKeyboardButton(
+            "⬅️ Назад",
+            callback_data="favorites",
+        )
+    )
+
+    return keyboard
+
+
+# ============================================================
+# ТЕКСТОВЫЕ ЭКРАНЫ
+# ============================================================
+
+def get_start_text():
+    return (
+        "🏁 Привет!\n\n"
+        "Я бот-напоминалка Формулы-1.\n"
+        "Все времена указаны по МСК.\n\n"
+        "Я помогу не пропустить практику, квалификацию и гонку."
+    )
+
+
+def get_next_event_text():
+    event = get_next_event()
+
+    if not event:
+        return (
+            "🏁 Все запланированные события сезона закончились.\n\n"
+            "Когда появится новый календарь, его можно будет добавить сюда."
+        )
+
+    now = get_now()
+    delta = event["datetime"] - now
+
+    return (
+        f"⏱ <b>Ближайшее событие</b>\n\n"
+        f"🏎 {event['weekend_name']}\n"
+        f"📌 {event['event_name']}\n"
+        f"🗓 {format_datetime(event['datetime'])}\n\n"
+        f"Осталось: <b>{format_timedelta(delta)}</b>"
+    )
+
+
+def get_race_text():
+    race = get_next_race()
+
+    if not race:
+        return "🏁 На данный момент ближайшая гонка не найдена."
+
+    now = get_now()
+    delta = race["datetime"] - now
+
+    return (
+        f"🏁 <b>Ближайшая гонка</b>\n\n"
+        f"{race['weekend_name']}\n"
+        f"🗓 {format_datetime(race['datetime'])}\n\n"
+        f"До старта: <b>{format_timedelta(delta)}</b>"
+    )
+
+
+def get_weekend_text(weekend_id):
+    weekend = WEEKENDS.get(weekend_id)
+
+    if not weekend:
+        return "Не удалось найти этот гоночный уик-энд."
+
+    lines = [
+        f"{weekend['name']}",
+        "",
+        "📅 <b>Расписание:</b>",
+        "",
+    ]
+
+    for event_name, dt in weekend["events"]:
+        lines.append(
+            f"• {event_name} — {format_datetime(make_aware(dt))}"
+        )
+
+    return "\n".join(lines)
+
+
+def get_favorites_text(chat_id):
+    user = get_user_data(chat_id)
+
+    pilot = user["favorite_pilot"] or "не выбран"
+    team = user["favorite_team"] or "не выбрана"
+
+    return (
+        "⭐ <b>Избранное</b>\n\n"
+        f"🏎 Любимый пилот: <b>{pilot}</b>\n"
+        f"🏁 Любимая команда: <b>{team}</b>\n\n"
+        "Выбери, что хочешь изменить:"
+    )
+
+
+def get_subscription_text(chat_id):
+    user = get_user_data(chat_id)
+
+    if user["is_subscribed"]:
+        status = "🟢 Подписка включена"
+        description = (
+            "Я буду отправлять напоминания о важных событиях."
+        )
+    else:
+        status = "🔴 Подписка выключена"
+        description = (
+            "Включи подписку, чтобы получать напоминания."
+        )
+
+    return (
+        f"🔔 <b>Подписка</b>\n\n"
+        f"{status}\n\n"
+        f"{description}"
+    )
+
+
+# ============================================================
+# БОТ
+# ============================================================
+
+if BOT_TOKEN == "PASTE_NEW_BOT_TOKEN_HERE":
+    raise RuntimeError(
+        "Не указан BOT_TOKEN. Вставь новый токен от BotFather "
+        "или задай переменную окружения BOT_TOKEN."
+    )
+
+bot = telebot.TeleBot(BOT_TOKEN, parse_mode="HTML")
+
+init_db()
+
+# Режим ответа администратора пользователю:
+# {admin_chat_id: target_user_chat_id}
 reply_mode = {}
 
-# ==========================================
-# РАССЫЛКА РЕЗУЛЬТАТОВ (Вызовется один раз при запуске)
-# ==========================================
-def send_results():
-    print("Начинаю рассылку результатов...")
-    subs = get_subscribers()
-    
-    # 1. Общая рассылка
-    general_text = "🏁 **Результаты Практики 2 (Катар):**\n\n"
-    for pilot, place in sorted(FP2_RESULTS.items(), key=lambda x: x[1]):
-        general_text += f"{place}. {pilot}\n"
-    
-    for user in subs:
-        try: 
-            bot.send_message(user, general_text, parse_mode='Markdown')
-            time.sleep(0.1)
-        except: pass
-
-    # 2. Персональная рассылка (только тем, у кого выбран пилот/команда)
-    for user in subs:
-        pilot, team = get_user_data(user)
-        if pilot or team:
-            personal_text = "🏎️ **Твой персональный результат:**\n\n"
-            if pilot and pilot in FP2_RESULTS:
-                place = FP2_RESULTS[pilot]
-                personal_text += f"👤 Твой любимый пилот *{pilot}* показал {place}-е время.\n"
-            if team and team in TEAM_RESULTS:
-                team_info = TEAM_RESULTS[team]
-                personal_text += f"🏎️ Твоя любимая команда *{team}*: {team_info}.\n"
-            
-            try:
-                bot.send_message(user, personal_text, parse_mode='Markdown')
-                time.sleep(0.1)
-            except: pass
-    
-    print("Рассылка завершена!")
-
-# Запускаем рассылку в отдельном потоке, чтобы не блокировать бота
-threading.Thread(target=send_results, daemon=True).start()
+# Защита от повторной отправки одного и того же напоминания
+sent_notifications = set()
 
 
-# ==========================================
-# ОБРАБОТЧИКИ
-# ==========================================
-@bot.message_handler(commands=['start'])
-def start_message(message):
-    try:
-        add_user(message.chat.id)
-        bot.send_message(message.chat.id, 
-            "Привет! Я бот-напоминалка Ф1. 🏎️\n\n"
-            "Все времена указаны по МСК.\nНажми на кнопку ниже, чтобы начать!",
-            reply_markup=get_start_keyboard())
-    except Exception as e: print(f"Start Error: {e}")
+# ============================================================
+# /START
+# ============================================================
+
+@bot.message_handler(commands=["start"])
+def handle_start(message):
+    add_user(message.chat.id)
+
+    bot.send_message(
+        message.chat.id,
+        get_start_text(),
+        reply_markup=get_start_keyboard(),
+    )
+
+
+# ============================================================
+# CALLBACK-КНОПКИ
+# ============================================================
 
 @bot.callback_query_handler(func=lambda call: True)
 def handle_callback(call):
+    chat_id = call.message.chat.id
+    data = call.data
+
     try:
-        chat_id = call.message.chat.id
         bot.answer_callback_query(call.id)
-        
-        if call.data == "go":
-            bot.edit_message_text("Отлично! Выбери действие:", chat_id, call.message.message_id, reply_markup=get_main_keyboard(chat_id))
-        
-        elif call.data == "next":
-            all_events = []
-            for weekend in WEEKENDS.values():
-                all_events.extend(weekend)
-            now = get_now()
-            upcoming = [e for e in all_events if e[0] > now]
-            if not upcoming:
-                text = "Пока нет будущих событий."
-            else:
-                upcoming.sort(key=lambda x: x[0])
-                next_date, next_name = upcoming[0]
-                delta = next_date - now
-                days, hours, minutes = delta.days, delta.seconds // 3600, (delta.seconds % 3600) // 60
-                text = f"🏁 Ближайшее событие: *{next_name}*\n📅 Старт: {next_date.strftime('%d.%m в %H:%M')} (МСК)\n⏳ Осталось: {days} д. {hours} ч. {minutes} мин."
-            bot.send_message(chat_id, text, parse_mode='Markdown', reply_markup=get_main_keyboard(chat_id))
+    except Exception:
+        pass
 
-        elif call.data == "racedate":
-            bot.send_message(chat_id, "📅 Выбери уикенд:", reply_markup=get_weekend_keyboard())
+    if data == "back_main":
+        bot.edit_message_text(
+            "Главное меню 👇",
+            chat_id,
+            call.message.message_id,
+        )
+        bot.send_message(
+            chat_id,
+            "Выбери действие:",
+            reply_markup=get_main_keyboard(chat_id),
+        )
 
-        elif call.data.startswith("weekend_"):
-            index = int(call.data.split("_")[1]) - 1
-            weekend_name = list(WEEKENDS.keys())[index]
-            text = f"📅 *Расписание: {weekend_name}* (МСК)\n\n"
-            for race_time, race_name in WEEKENDS[weekend_name]:
-                text += f"• {race_time.strftime('%d.%m в %H:%M')} — {race_name}\n"
-            bot.send_message(chat_id, text, parse_mode='Markdown', reply_markup=get_main_keyboard(chat_id))
+    elif data == "subscribe":
+        set_subscription(chat_id, True)
 
-        # --- АРХИВ РЕЗУЛЬТАТОВ ---
-elif call.data == "archive_menu":
-    markup = InlineKeyboardMarkup()
-    # Показываем список сессий, по которым есть результаты
-    weekend_name = list(HISTORY.keys())[0] # Берем первый уикенд (Катар)
-    for session_name in HISTORY[weekend_name].keys():
-        markup.add(InlineKeyboardButton(session_name, callback_data=f"res_{session_name}"))
-    markup.add(InlineKeyboardButton("⬅️ Назад", callback_data="back"))
-    bot.edit_message_text("🏆 Выбери сессию для просмотра результатов:", chat_id, call.message.message_id, reply_markup=markup)
+        bot.edit_message_text(
+            "🔔 <b>Подписка включена!</b>\n\n"
+            "Теперь бот будет присылать напоминания о событиях.",
+            chat_id,
+            call.message.message_id,
+        )
 
-elif call.data.startswith("res_"):
-    session_name = call.data.split("res_")[1]
-    weekend_name = list(HISTORY.keys())[0]
-    results = HISTORY[weekend_name].get(session_name, {})
-    
-    if not results:
-        bot.send_message(chat_id, "Пока нет результатов для этой сессии.")
-    else:
-        text = f"🏆 *Результаты: {session_name}* (МСК)\n\n"
-        for pilot, place in sorted(results.items(), key=lambda x: x[1]):
-            text += f"{place}. {pilot}\n"
-        bot.send_message(chat_id, text, parse_mode='Markdown', reply_markup=get_main_keyboard(chat_id))
+    elif data == "unsubscribe":
+        set_subscription(chat_id, False)
 
-        elif call.data == "choose_pilot":
-            bot.send_message(chat_id, "👤 Выбери своего любимого пилота:", reply_markup=get_pilots_keyboard())
+        bot.edit_message_text(
+            "🔕 <b>Подписка отключена.</b>",
+            chat_id,
+            call.message.message_id,
+        )
 
-        elif call.data.startswith("pilot_"):
-            index = int(call.data.split("_")[1])
+    elif data == "favorites":
+        bot.edit_message_text(
+            get_favorites_text(chat_id),
+            chat_id,
+            call.message.message_id,
+            reply_markup=get_favorites_keyboard(),
+        )
+
+    elif data == "favorite_pilot":
+        bot.edit_message_text(
+            "🏎 <b>Выбери любимого пилота:</b>",
+            chat_id,
+            call.message.message_id,
+            reply_markup=get_pilot_keyboard(),
+        )
+
+    elif data == "favorite_team":
+        bot.edit_message_text(
+            "🏁 <b>Выбери любимую команду:</b>",
+            chat_id,
+            call.message.message_id,
+            reply_markup=get_team_keyboard(),
+        )
+
+    elif data.startswith("pilot_"):
+        try:
+            index = int(data.split("_", 1)[1])
             pilot = PILOTS[index]
-            set_pilot(chat_id, pilot)
-            bot.send_message(chat_id, f"✅ Твой любимый пилот: *{pilot}*. Теперь я буду учитывать это в уведомлениях!", parse_mode='Markdown', reply_markup=get_main_keyboard(chat_id))
-
-        elif call.data == "choose_team":
-            bot.send_message(chat_id, "🏎️ Выбери свою любимую команду:", reply_markup=get_teams_keyboard())
-
-        elif call.data.startswith("team_"):
-            index = int(call.data.split("_")[1])
-            team = TEAMS[index]
-            set_team(chat_id, team)
-            bot.send_message(chat_id, f"✅ Твоя любимая команда: *{team}*. Буду болеть за них вместе с тобой!", parse_mode='Markdown', reply_markup=get_main_keyboard(chat_id))
-
-        elif call.data == "subscribe":
-            conn = sqlite3.connect('bot.db')
-            cursor = conn.cursor()
-            cursor.execute("UPDATE users SET is_subscribed = 1 WHERE chat_id = ?", (chat_id,))
-            conn.commit()
-            conn.close()
-            bot.send_message(chat_id, "✅ Поздравляю, ты подписан! Я пришлю напоминания за час, за 10 минут и в момент старта.\n\n"
-                                      "💡 Теперь ты можешь выбрать любимого пилота и команду!", 
-                             reply_markup=get_main_keyboard(chat_id))
-
-        elif call.data == "unsubscribe":
-            conn = sqlite3.connect('bot.db')
-            cursor = conn.cursor()
-            cursor.execute("UPDATE users SET is_subscribed = 0, favorite_pilot = NULL, favorite_team = NULL WHERE chat_id = ?", (chat_id,))
-            conn.commit()
-            conn.close()
-            bot.send_message(chat_id, "❌ Ты отписан. Все данные о любимом пилоте и команде удалены.", 
-                             reply_markup=get_main_keyboard(chat_id))
-
-        elif call.data == "feedback":
-            bot.send_message(chat_id, "📝 Напиши свою жалобу или идею.")
-
-        elif call.data == "back":
-            bot.edit_message_text("Главное меню:", chat_id, call.message.message_id, reply_markup=get_main_keyboard(chat_id))
-
-        elif call.data.startswith("ban_"):
-            user_id = int(call.data.split("_")[1])
-            bot.send_message(user_id, "🚫 Твоя жалоба отклонена. Выдан мут на 24 часа за нарушение правил.")
-            bot.edit_message_text("🚫 Пользователь забанен на 24 часа.", chat_id, call.message.message_id)
-
-        elif call.data.startswith("reply_"):
-            user_id = int(call.data.split("_")[1])
-            reply_mode[chat_id] = user_id
-            bot.send_message(chat_id, "💬 Напиши текст ответа для пользователя:")
-
-    except Exception as e:
-        print(f"Callback Error: {e}")
-        try: bot.send_message(call.message.chat.id, "Произошла небольшая ошибка. Попробуй еще раз.", reply_markup=get_main_keyboard(call.message.chat.id))
-        except: pass
-
-@bot.message_handler(commands=['stats'])
-def stats(message):
-    try:
-        if message.chat.id != ADMIN_ID:
-            bot.send_message(message.chat.id, "У тебя нет прав на эту команду.")
+        except (ValueError, IndexError):
+            bot.answer_callback_query(
+                call.id,
+                "Не удалось выбрать пилота.",
+                show_alert=True,
+            )
             return
-        all_u = get_all_users()
-        subs = get_subscribers()
-        bot.send_message(ADMIN_ID, f"📊 Всего пользователей: {len(all_u)}\n🔔 Подписчиков: {len(subs)}")
-    except Exception as e: print(f"Stats Error: {e}")
+
+        set_pilot(chat_id, pilot)
+
+        bot.edit_message_text(
+            f"🏎 Любимый пилот сохранён:\n\n<b>{pilot}</b>",
+            chat_id,
+            call.message.message_id,
+        )
+
+    elif data.startswith("team_"):
+        try:
+            index = int(data.split("_", 1)[1])
+            team = TEAMS[index]
+        except (ValueError, IndexError):
+            bot.answer_callback_query(
+                call.id,
+                "Не удалось выбрать команду.",
+                show_alert=True,
+            )
+            return
+
+        set_team(chat_id, team)
+
+        bot.edit_message_text(
+            f"🏁 Любимая команда сохранена:\n\n<b>{team}</b>",
+            chat_id,
+            call.message.message_id,
+        )
+
+    elif data.startswith("weekend_"):
+        weekend_id = data.split("_", 1)[1]
+
+        bot.edit_message_text(
+            get_weekend_text(weekend_id),
+            chat_id,
+            call.message.message_id,
+            reply_markup=types.InlineKeyboardMarkup().add(
+                types.InlineKeyboardButton(
+                    "⬅️ К списку гонок",
+                    callback_data="racedate",
+                )
+            ),
+        )
+
+    elif data == "racedate":
+        bot.edit_message_text(
+            "📅 <b>Гоночные уик-энды</b>\n\n"
+            "Выбери нужный уик-энд:",
+            chat_id,
+            call.message.message_id,
+            reply_markup=get_weekend_keyboard(),
+        )
+
+    elif data == "feedback_cancel":
+        bot.send_message(
+            chat_id,
+            "Обратная связь отменена.",
+            reply_markup=get_main_keyboard(chat_id),
+        )
+
+    elif data.startswith("admin_reply_"):
+        if chat_id != ADMIN_ID:
+            return
+
+        try:
+            target_id = int(data.split("_", 2)[2])
+        except ValueError:
+            return
+
+        reply_mode[chat_id] = target_id
+
+        bot.send_message(
+            ADMIN_ID,
+            "Напиши сообщение для пользователя.\n"
+            "Следующее отправленное тобой сообщение будет ему передано."
+        )
+
+    elif data.startswith("admin_ban_"):
+        if chat_id != ADMIN_ID:
+            return
+
+        try:
+            target_id = int(data.split("_", 2)[2])
+        except ValueError:
+            return
+
+        # Пока не блокируем пользователя технически:
+        # просто отключаем ему рассылку.
+        set_subscription(target_id, False)
+
+        bot.send_message(
+            ADMIN_ID,
+            f"🔕 Подписка пользователя {target_id} отключена."
+        )
+
+
+# ============================================================
+# АДМИНСКАЯ КЛАВИАТУРА
+# ============================================================
+
+def get_feedback_admin_keyboard(user_id):
+    keyboard = types.InlineKeyboardMarkup()
+
+    keyboard.add(
+        types.InlineKeyboardButton(
+            "↩️ Ответить",
+            callback_data=f"admin_reply_{user_id}",
+        )
+    )
+
+    keyboard.add(
+        types.InlineKeyboardButton(
+            "🔕 Отключить рассылку",
+            callback_data=f"admin_ban_{user_id}",
+        )
+    )
+
+    return keyboard
+
+
+# ============================================================
+# ВСЕ ОСТАЛЬНЫЕ СООБЩЕНИЯ
+# ============================================================
 
 @bot.message_handler(func=lambda message: True)
 def handle_all_messages(message):
-    try:
-        if message.chat.id == ADMIN_ID and message.chat.id in reply_mode:
-            user_id = reply_mode[message.chat.id]
-            bot.send_message(user_id, f"💬 *Ответ разработчика:*\n\n{message.text}", parse_mode='Markdown')
-            bot.send_message(ADMIN_ID, "✅ Ответ отправлен пользователю.")
-            del reply_mode[message.chat.id]
-            return
+    chat_id = message.chat.id
+    text = (message.text or "").strip()
 
-        if message.text.startswith('/'):
-            bot.send_message(message.chat.id, "Я не знаю такой команды. Используй кнопки ниже.", reply_markup=get_main_keyboard(message.chat.id))
+    add_user(chat_id)
+
+    # Ответ администратора пользователю
+    if chat_id == ADMIN_ID and chat_id in reply_mode:
+        target_user = reply_mode.pop(chat_id)
+
+        try:
+            bot.send_message(
+                target_user,
+                f"💬 <b>Ответ от администратора:</b>\n\n{text}",
+            )
+            bot.send_message(
+                ADMIN_ID,
+                "✅ Ответ отправлен пользователю.",
+            )
+        except Exception as error:
+            bot.send_message(
+                ADMIN_ID,
+                f"❌ Не удалось отправить сообщение.\n{error}",
+            )
+
+        return
+
+    # Команды, которых нет
+    if text.startswith("/"):
+        bot.send_message(
+            chat_id,
+            "Я не знаю такой команды.\n"
+            "Используй кнопки ниже.",
+            reply_markup=get_main_keyboard(chat_id),
+        )
+        return
+
+    if text == "🚀 Поехали!":
+        bot.send_message(
+            chat_id,
+            "Отлично! 🏁\nВыбирай действие:",
+            reply_markup=get_main_keyboard(chat_id),
+        )
+
+    elif text == "🏁 Ближайшая гонка":
+        bot.send_message(
+            chat_id,
+            get_race_text(),
+            reply_markup=get_main_keyboard(chat_id),
+        )
+
+    elif text == "📅 Все гонки":
+        bot.send_message(
+            chat_id,
+            "📅 <b>Гоночные уик-энды</b>\n\n"
+            "Выбери нужный уик-энд:",
+            reply_markup=get_weekend_keyboard(),
+        )
+
+    elif text == "🔔 Подписка":
+        bot.send_message(
+            chat_id,
+            get_subscription_text(chat_id),
+            reply_markup=get_subscription_keyboard(chat_id),
+        )
+
+    elif text == "⭐ Избранное":
+        bot.send_message(
+            chat_id,
+            get_favorites_text(chat_id),
+            reply_markup=get_favorites_keyboard(),
+        )
+
+    elif text == "💬 Обратная связь":
+        bot.send_message(
+            chat_id,
+            "💬 Напиши сообщение, которое хочешь отправить "
+            "администратору.\n\n"
+            "Я передам его вместе с твоим Telegram ID.",
+        )
+        feedback_waiting.add(chat_id)
+
+    else:
+        if chat_id in feedback_waiting:
+            feedback_waiting.discard(chat_id)
+
+            user = message.from_user
+
+            username = (
+                f"@{user.username}"
+                if user.username
+                else "без username"
+            )
+
+            admin_text = (
+                "💬 <b>Новое сообщение от пользователя</b>\n\n"
+                f"👤 Имя: {user.first_name or 'не указано'}\n"
+                f"🔹 Username: {username}\n"
+                f"🆔 ID: <code>{chat_id}</code>\n\n"
+                f"💭 Сообщение:\n{text}"
+            )
+
+            try:
+                bot.send_message(
+                    ADMIN_ID,
+                    admin_text,
+                    reply_markup=get_feedback_admin_keyboard(chat_id),
+                )
+
+                bot.send_message(
+                    chat_id,
+                    "✅ Сообщение отправлено администратору.",
+                    reply_markup=get_main_keyboard(chat_id),
+                )
+            except Exception:
+                bot.send_message(
+                    chat_id,
+                    "❌ Не удалось отправить сообщение. "
+                    "Попробуй ещё раз позже.",
+                    reply_markup=get_main_keyboard(chat_id),
+                )
         else:
-            bot.send_message(ADMIN_ID, 
-                             f"📩 Жалоба от {message.from_user.username} (ID: {message.chat.id}):\n\n{message.text}",
-                             reply_markup=get_feedback_admin_keyboard(message.chat.id))
-            bot.send_message(message.chat.id, "✅ Спасибо! Твоя жалоба передана разработчику.", reply_markup=get_main_keyboard(message.chat.id))
-    except Exception as e: print(f"Message Error: {e}")
+            bot.send_message(
+                chat_id,
+                "Используй кнопки меню 👇",
+                reply_markup=get_main_keyboard(chat_id),
+            )
 
-# ==========================================
-# НАПОМИНАНИЯ
-# ==========================================
-def reminder_worker():
-    sent_reminders = set()
+
+# Пользователи, которые сейчас пишут обратную связь.
+feedback_waiting = set()
+
+
+# ============================================================
+# СТАТИСТИКА
+# ============================================================
+
+@bot.message_handler(commands=["stats"])
+def handle_stats(message):
+    if message.chat.id != ADMIN_ID:
+        return
+
+    users = get_all_users()
+    subscribers = get_subscribers()
+
+    bot.send_message(
+        ADMIN_ID,
+        "📊 <b>Статистика</b>\n\n"
+        f"👤 Пользователей: <b>{len(users)}</b>\n"
+        f"🔔 Подписчиков: <b>{len(subscribers)}</b>"
+    )
+
+
+# ============================================================
+# РАССЫЛКА НАПОМИНАНИЙ
+# ============================================================
+
+REMINDER_MINUTES = {
+    60: "через час",
+    10: "через 10 минут",
+    0: "прямо сейчас",
+}
+
+
+def notification_key(event, minutes_before):
+    return (
+        event["weekend_id"],
+        event["event_name"],
+        event["datetime"].isoformat(),
+        minutes_before,
+    )
+
+
+def build_notification_text(event, minutes_before):
+    if minutes_before == 60:
+        title = "⏰ Событие через час!"
+    elif minutes_before == 10:
+        title = "⚠️ Событие через 10 минут!"
+    else:
+        title = "🏁 Событие начинается сейчас!"
+
+    return (
+        f"{title}\n\n"
+        f"{event['weekend_name']}\n"
+        f"📌 <b>{event['event_name']}</b>\n"
+        f"🗓 {format_datetime(event['datetime'])}"
+    )
+
+
+def send_notification(event, minutes_before):
+    key = notification_key(event, minutes_before)
+
+    if key in sent_notifications:
+        return
+
+    sent_notifications.add(key)
+
+    subscribers = get_subscribers()
+    text = build_notification_text(event, minutes_before)
+
+    for chat_id in subscribers:
+        try:
+            bot.send_message(chat_id, text)
+        except Exception as error:
+            print(
+                f"[WARN] Не удалось отправить уведомление "
+                f"{chat_id}: {error}"
+            )
+
+
+def notification_loop():
+    """
+    Проверяет календарь раз в 20 секунд.
+
+    Важно: уведомление отправляется только один раз за текущий
+    запуск процесса благодаря sent_notifications.
+    """
     while True:
         try:
             now = get_now()
-            subs = get_subscribers()
-            for weekend_name, events in WEEKENDS.items():
-                for event_time, event_name in events:
-                    delta = event_time - now
-                    minutes_left = delta.total_seconds() / 60
-                    if subs:
-                        if 59.5 < minutes_left <= 60.5 and f"{event_name}_1h" not in sent_reminders:
-                            for user in subs:
-                                try: bot.send_message(user, f"⏰ *Напоминание за час!*\nДо старта '{event_name}' остался 1 час (МСК).")
-                                except: pass
-                            sent_reminders.add(f"{event_name}_1h")
-                        elif 9.5 < minutes_left <= 10.5 and f"{event_name}_10m" not in sent_reminders:
-                            for user in subs:
-                                try: bot.send_message(user, f"🔔 *Напоминание за 10 минут!*\nДо старта '{event_name}' осталось 10 минут. Готовь чипсы! 🍿")
-                                except: pass
-                            sent_reminders.add(f"{event_name}_10m")
-                        elif -0.5 < minutes_left <= 0.5 and f"{event_name}_start" not in sent_reminders:
-                            for user in subs:
-                                try: bot.send_message(user, f"🏁 *СЕССИЯ НАЧАЛАСЬ!*\n'{event_name}' уже в эфире! 🏎️💨")
-                                except: pass
-                            sent_reminders.add(f"{event_name}_start")
-            time.sleep(30)
-        except Exception as e:
-            print(f"Reminder Error: {e}")
-            time.sleep(30)
 
-threading.Thread(target=reminder_worker, daemon=True).start()
+            for event in get_all_events():
+                seconds_left = (
+                    event["datetime"] - now
+                ).total_seconds()
+
+                for minutes_before in (60, 10, 0):
+                    target = minutes_before * 60
+
+                    # Допуск 20 секунд соответствует частоте проверки.
+                    if target - 10 <= seconds_left <= target + 10:
+                        send_notification(
+                            event,
+                            minutes_before,
+                        )
+
+        except Exception as error:
+            print(f"[ERROR] Ошибка notification_loop: {error}")
+
+        time.sleep(20)
+
+
+# ============================================================
+# ЗАПУСК
+# ============================================================
 
 if __name__ == "__main__":
-    try:
-        bot.polling(none_stop=True)
-    except Exception as e: print(f"Polling Error: {e}")
+    print("========================================")
+    print(" F1 Reminder Bot")
+    print(" Timezone: Europe/Moscow")
+    print(" Bot is starting...")
+    print("========================================")
+
+    notification_thread = threading.Thread(
+        target=notification_loop,
+        daemon=True,
+    )
+    notification_thread.start()
+
+    while True:
+        try:
+            bot.infinity_polling(
+                skip_pending=True,
+                timeout=30,
+                long_polling_timeout=30,
+            )
+        except Exception as error:
+            print(f"[ERROR] Ошибка polling: {error}")
+            time.sleep(5)
