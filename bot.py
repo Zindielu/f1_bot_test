@@ -193,14 +193,7 @@ def init_db():
         cursor = connection.cursor()
 
         cursor.execute(
-            """
-            CREATE TABLE IF NOT EXISTS users (
-                chat_id INTEGER PRIMARY KEY,
-                is_subscribed INTEGER DEFAULT 0,
-                favorite_pilot TEXT,
-                favorite_team TEXT
-            )
-            """
+            """ CREATE TABLE IF NOT EXISTS users ( chat_id INTEGER PRIMARY KEY, is_subscribed INTEGER DEFAULT 0, favorite_pilot TEXT, favorite_team TEXT ) """
         )
 
         connection.commit()
@@ -211,11 +204,7 @@ def add_user(chat_id):
     with db_lock:
         connection = get_db()
         connection.execute(
-            """
-            INSERT OR IGNORE INTO users
-            (chat_id, is_subscribed, favorite_pilot, favorite_team)
-            VALUES (?, 0, NULL, NULL)
-            """,
+            """ INSERT OR IGNORE INTO users (chat_id, is_subscribed, favorite_pilot, favorite_team) VALUES (?, 0, NULL, NULL) """,
             (chat_id,),
         )
         connection.commit()
@@ -228,11 +217,7 @@ def get_user_data(chat_id):
     with db_lock:
         connection = get_db()
         row = connection.execute(
-            """
-            SELECT chat_id, is_subscribed, favorite_pilot, favorite_team
-            FROM users
-            WHERE chat_id = ?
-            """,
+            """ SELECT chat_id, is_subscribed, favorite_pilot, favorite_team FROM users WHERE chat_id = ? """,
             (chat_id,),
         ).fetchone()
         connection.close()
@@ -564,6 +549,9 @@ init_db()
 # {admin_chat_id: target_user_chat_id}
 reply_mode = {}
 
+# Пользователи, которые сейчас готовят административную публикацию.
+publish_state = {}
+
 # Защита от повторной отправки одного и того же напоминания
 sent_notifications = set()
 
@@ -597,7 +585,99 @@ def handle_callback(call):
     except Exception:
         pass
 
-    if data == "back_main":
+    # ========================================================
+    # АДМИНИСТРАТИВНАЯ РАССЫЛКА
+    # ========================================================
+
+    if data == "broadcast_confirm":
+        if chat_id != ADMIN_ID:
+            return
+
+        state = publish_state.get(chat_id)
+        if not state or state.get("step") != "confirm":
+            bot.answer_callback_query(
+                call.id,
+                "Черновик не найден или уже обработан.",
+                show_alert=True,
+            )
+            return
+
+        state["step"] = "sending"
+        source_message_id = state["source_message_id"]
+
+        bot.answer_callback_query(call.id, "Начинаю рассылку...")
+
+        try:
+            bot.edit_message_text(
+                "⏳ Рассылка началась. Пожалуйста, не нажимай кнопку повторно.",
+                chat_id,
+                call.message.message_id,
+            )
+        except Exception:
+            pass
+
+        subscribers = get_subscribers()
+        sent = 0
+        failed = 0
+
+        for recipient_id in subscribers:
+            try:
+                bot.copy_message(
+                    chat_id=recipient_id,
+                    from_chat_id=chat_id,
+                    message_id=source_message_id,
+                )
+                sent += 1
+            except Exception as error:
+                failed += 1
+                print(
+                    f"[WARN] Не удалось отправить публикацию "
+                    f"{recipient_id}: {error}"
+                )
+
+            time.sleep(0.08)
+
+        publish_state.pop(chat_id, None)
+
+        bot.send_message(
+            chat_id,
+            "🏁 <b>Рассылка завершена</b>\n\n"
+            f"👥 Получателей: <b>{len(subscribers)}</b>\n"
+            f"✅ Успешно отправлено: <b>{sent}</b>\n"
+            f"⚠️ Не доставлено: <b>{failed}</b>",
+        )
+        return
+
+    elif data == "broadcast_cancel":
+        if chat_id != ADMIN_ID:
+            return
+
+        state = publish_state.pop(chat_id, None)
+
+        if not state:
+            bot.answer_callback_query(
+                call.id,
+                "Активной публикации нет.",
+                show_alert=True,
+            )
+            return
+
+        bot.answer_callback_query(call.id, "Публикация отменена.")
+
+        try:
+            bot.edit_message_text(
+                "❌ Рассылка отменена. Подписчики ничего не получили.",
+                chat_id,
+                call.message.message_id,
+            )
+        except Exception:
+            bot.send_message(
+                chat_id,
+                "❌ Рассылка отменена. Подписчики ничего не получили.",
+            )
+        return
+
+    elif data == "back_main":
         bot.edit_message_text(
             "Главное меню 👇",
             chat_id,
@@ -720,340 +800,4 @@ def handle_callback(call):
         bot.send_message(
             chat_id,
             "Обратная связь отменена.",
-            reply_markup=get_main_keyboard(chat_id),
-        )
-
-    elif data.startswith("admin_reply_"):
-        if chat_id != ADMIN_ID:
-            return
-
-        try:
-            target_id = int(data.split("_", 2)[2])
-        except ValueError:
-            return
-
-        reply_mode[chat_id] = target_id
-
-        bot.send_message(
-            ADMIN_ID,
-            "Напиши сообщение для пользователя.\n"
-            "Следующее отправленное тобой сообщение будет ему передано."
-        )
-
-    elif data.startswith("admin_ban_"):
-        if chat_id != ADMIN_ID:
-            return
-
-        try:
-            target_id = int(data.split("_", 2)[2])
-        except ValueError:
-            return
-
-        # Пока не блокируем пользователя технически:
-        # просто отключаем ему рассылку.
-        set_subscription(target_id, False)
-
-        bot.send_message(
-            ADMIN_ID,
-            f"🔕 Подписка пользователя {target_id} отключена."
-        )
-
-
-# ============================================================
-# АДМИНСКАЯ КЛАВИАТУРА
-# ============================================================
-
-def get_feedback_admin_keyboard(user_id):
-    keyboard = types.InlineKeyboardMarkup()
-
-    keyboard.add(
-        types.InlineKeyboardButton(
-            "↩️ Ответить",
-            callback_data=f"admin_reply_{user_id}",
-        )
-    )
-
-    keyboard.add(
-        types.InlineKeyboardButton(
-            "🔕 Отключить рассылку",
-            callback_data=f"admin_ban_{user_id}",
-        )
-    )
-
-    return keyboard
-
-
-# ============================================================
-# ВСЕ ОСТАЛЬНЫЕ СООБЩЕНИЯ
-# ============================================================
-
-@bot.message_handler(func=lambda message: True)
-def handle_all_messages(message):
-    chat_id = message.chat.id
-    text = (message.text or "").strip()
-
-    add_user(chat_id)
-
-    # Ответ администратора пользователю
-    if chat_id == ADMIN_ID and chat_id in reply_mode:
-        target_user = reply_mode.pop(chat_id)
-
-        try:
-            bot.send_message(
-                target_user,
-                f"💬 <b>Ответ от администратора:</b>\n\n{text}",
-            )
-            bot.send_message(
-                ADMIN_ID,
-                "✅ Ответ отправлен пользователю.",
-            )
-        except Exception as error:
-            bot.send_message(
-                ADMIN_ID,
-                f"❌ Не удалось отправить сообщение.\n{error}",
-            )
-
-        return
-
-    # Команды, которых нет
-    if text.startswith("/"):
-        bot.send_message(
-            chat_id,
-            "Я не знаю такой команды.\n"
-            "Используй кнопки ниже.",
-            reply_markup=get_main_keyboard(chat_id),
-        )
-        return
-
-    if text == "🚀 Поехали!":
-        bot.send_message(
-            chat_id,
-            "Отлично! 🏁\nВыбирай действие:",
-            reply_markup=get_main_keyboard(chat_id),
-        )
-
-    elif text == "🏁 Ближайшая гонка":
-        bot.send_message(
-            chat_id,
-            get_race_text(),
-            reply_markup=get_main_keyboard(chat_id),
-        )
-
-    elif text == "📅 Все гонки":
-        bot.send_message(
-            chat_id,
-            "📅 <b>Гоночные уик-энды</b>\n\n"
-            "Выбери нужный уик-энд:",
-            reply_markup=get_weekend_keyboard(),
-        )
-
-    elif text == "🔔 Подписка":
-        bot.send_message(
-            chat_id,
-            get_subscription_text(chat_id),
-            reply_markup=get_subscription_keyboard(chat_id),
-        )
-
-    elif text == "⭐ Избранное":
-        bot.send_message(
-            chat_id,
-            get_favorites_text(chat_id),
-            reply_markup=get_favorites_keyboard(),
-        )
-
-    elif text == "💬 Обратная связь":
-        bot.send_message(
-            chat_id,
-            "💬 Напиши сообщение, которое хочешь отправить "
-            "администратору.\n\n"
-            "Я передам его вместе с твоим Telegram ID.",
-        )
-        feedback_waiting.add(chat_id)
-
-    else:
-        if chat_id in feedback_waiting:
-            feedback_waiting.discard(chat_id)
-
-            user = message.from_user
-
-            username = (
-                f"@{user.username}"
-                if user.username
-                else "без username"
-            )
-
-            admin_text = (
-                "💬 <b>Новое сообщение от пользователя</b>\n\n"
-                f"👤 Имя: {user.first_name or 'не указано'}\n"
-                f"🔹 Username: {username}\n"
-                f"🆔 ID: <code>{chat_id}</code>\n\n"
-                f"💭 Сообщение:\n{text}"
-            )
-
-            try:
-                bot.send_message(
-                    ADMIN_ID,
-                    admin_text,
-                    reply_markup=get_feedback_admin_keyboard(chat_id),
-                )
-
-                bot.send_message(
-                    chat_id,
-                    "✅ Сообщение отправлено администратору.",
-                    reply_markup=get_main_keyboard(chat_id),
-                )
-            except Exception:
-                bot.send_message(
-                    chat_id,
-                    "❌ Не удалось отправить сообщение. "
-                    "Попробуй ещё раз позже.",
-                    reply_markup=get_main_keyboard(chat_id),
-                )
-        else:
-            bot.send_message(
-                chat_id,
-                "Используй кнопки меню 👇",
-                reply_markup=get_main_keyboard(chat_id),
-            )
-
-
-# Пользователи, которые сейчас пишут обратную связь.
-feedback_waiting = set()
-
-
-# ============================================================
-# СТАТИСТИКА
-# ============================================================
-
-@bot.message_handler(commands=["stats"])
-def handle_stats(message):
-    if message.chat.id != ADMIN_ID:
-        return
-
-    users = get_all_users()
-    subscribers = get_subscribers()
-
-    bot.send_message(
-        ADMIN_ID,
-        "📊 <b>Статистика</b>\n\n"
-        f"👤 Пользователей: <b>{len(users)}</b>\n"
-        f"🔔 Подписчиков: <b>{len(subscribers)}</b>"
-    )
-
-
-# ============================================================
-# РАССЫЛКА НАПОМИНАНИЙ
-# ============================================================
-
-REMINDER_MINUTES = {
-    60: "через час",
-    10: "через 10 минут",
-    0: "прямо сейчас",
-}
-
-
-def notification_key(event, minutes_before):
-    return (
-        event["weekend_id"],
-        event["event_name"],
-        event["datetime"].isoformat(),
-        minutes_before,
-    )
-
-
-def build_notification_text(event, minutes_before):
-    if minutes_before == 60:
-        title = "⏰ Событие через час!"
-    elif minutes_before == 10:
-        title = "⚠️ Событие через 10 минут!"
-    else:
-        title = "🏁 Событие начинается сейчас!"
-
-    return (
-        f"{title}\n\n"
-        f"{event['weekend_name']}\n"
-        f"📌 <b>{event['event_name']}</b>\n"
-        f"🗓 {format_datetime(event['datetime'])}"
-    )
-
-
-def send_notification(event, minutes_before):
-    key = notification_key(event, minutes_before)
-
-    if key in sent_notifications:
-        return
-
-    sent_notifications.add(key)
-
-    subscribers = get_subscribers()
-    text = build_notification_text(event, minutes_before)
-
-    for chat_id in subscribers:
-        try:
-            bot.send_message(chat_id, text)
-        except Exception as error:
-            print(
-                f"[WARN] Не удалось отправить уведомление "
-                f"{chat_id}: {error}"
-            )
-
-
-def notification_loop():
-    """
-    Проверяет календарь раз в 20 секунд.
-
-    Важно: уведомление отправляется только один раз за текущий
-    запуск процесса благодаря sent_notifications.
-    """
-    while True:
-        try:
-            now = get_now()
-
-            for event in get_all_events():
-                seconds_left = (
-                    event["datetime"] - now
-                ).total_seconds()
-
-                for minutes_before in (60, 10, 0):
-                    target = minutes_before * 60
-
-                    # Допуск 20 секунд соответствует частоте проверки.
-                    if target - 10 <= seconds_left <= target + 10:
-                        send_notification(
-                            event,
-                            minutes_before,
-                        )
-
-        except Exception as error:
-            print(f"[ERROR] Ошибка notification_loop: {error}")
-
-        time.sleep(20)
-
-
-# ============================================================
-# ЗАПУСК
-# ============================================================
-
-if __name__ == "__main__":
-    print("========================================")
-    print(" F1 Reminder Bot")
-    print(" Timezone: Europe/Moscow")
-    print(" Bot is starting...")
-    print("========================================")
-
-    notification_thread = threading.Thread(
-        target=notification_loop,
-        daemon=True,
-    )
-    notification_thread.start()
-
-    while True:
-        try:
-            bot.infinity_polling(
-                skip_pending=True,
-                timeout=30,
-                long_polling_timeout=30,
-            )
-        except Exception as error:
-            print(f"[ERROR] Ошибка polling: {error}")
-            time.sleep(5)
+            reply_markup=get_mai
